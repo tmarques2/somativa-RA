@@ -21,12 +21,12 @@ const mensagem = ref('Toque em “INICIAR RA” e procure uma superfície estáv
 let scene
 let camera
 let renderer
-let drill
+let instrumento
 let reticle
 let hitTestSource = null
 let hitTestSourceRequested = false
 let arButtonElement = null
-let escala = 0.35
+let escala = 1
 
 function criarCena() {
   // 1) Cria o “palco” 3D.
@@ -55,21 +55,28 @@ function criarCena() {
   container.value.appendChild(renderer.domElement)
 }
 
-function carregarFuradeira() {
+function carregarInstrumento() {
   const loader = new GLTFLoader()
 
-  // props.produto.modelo3d aponta para /public/models/furadeira.glb.
   loader.load(
     props.produto.modelo3d,
     (gltf) => {
-      drill = gltf.scene
-
-      // Ajuste a escala de acordo com o modelo 3D utilizado.
-      drill.scale.set(escala, escala, escala)
+      const bounds = new THREE.Box3().setFromObject(gltf.scene)
+      const size = bounds.getSize(new THREE.Vector3())
+      const center = bounds.getCenter(new THREE.Vector3())
+      const escalaModelo = (props.produto.tamanhoAR ?? 1) / Math.max(size.x, size.y, size.z)
+      instrumento = new THREE.Group()
+      gltf.scene.scale.setScalar(escalaModelo)
+      gltf.scene.position.set(
+        -center.x * escalaModelo,
+        -bounds.min.y * escalaModelo,
+        -center.z * escalaModelo,
+      )
+      instrumento.add(gltf.scene)
 
       // Começa escondida; aparecerá quando uma superfície for encontrada.
-      drill.visible = false
-      scene.add(drill)
+      instrumento.visible = false
+      scene.add(instrumento)
     },
     undefined,
     (erro) => {
@@ -121,7 +128,7 @@ async function prepararHitTest(frame) {
       hitTestSourceRequested = false
       hitTestSource = null
       if (reticle) reticle.visible = false
-      if (drill) drill.visible = false
+      if (instrumento) instrumento.visible = false
       mensagem.value = 'Sessão de RA encerrada.'
     })
   } catch (erro) {
@@ -147,14 +154,12 @@ async function renderAR(_time, frame) {
           reticle.visible = true
           reticle.matrix.fromArray(pose.transform.matrix)
 
-          // Nesta versão didática, a furadeira acompanha o ponto detectado.
-          if (drill) {
-            drill.visible = true
-            drill.position.setFromMatrixPosition(reticle.matrix)
-            drill.quaternion.setFromRotationMatrix(reticle.matrix)
+          if (instrumento) {
+            instrumento.visible = true
+            instrumento.position.setFromMatrixPosition(reticle.matrix)
+            instrumento.quaternion.setFromRotationMatrix(reticle.matrix)
 
-            // Pequeno deslocamento vertical para o modelo não “afundar”.
-            drill.position.y += 0.08
+            instrumento.position.y += 0.01
           }
 
           mensagem.value = 'Superfície encontrada! Mova o celular devagar.'
@@ -171,26 +176,26 @@ async function renderAR(_time, frame) {
 
 
 function aumentar() {
-  if (!drill) return
+  if (!instrumento) return
   escala = Math.min(escala + 0.08, 1.4)
-  drill.scale.set(escala, escala, escala)
+  instrumento.scale.setScalar(escala)
 }
 
 function diminuir() {
-  if (!drill) return
+  if (!instrumento) return
   escala = Math.max(escala - 0.08, 0.12)
-  drill.scale.set(escala, escala, escala)
+  instrumento.scale.setScalar(escala)
 }
 
 function girar() {
-  if (drill) drill.rotation.y += Math.PI / 4
+  if (instrumento) instrumento.rotation.y += Math.PI / 4
 }
 
 function resetar() {
-  if (!drill) return
-  escala = 0.35
-  drill.scale.set(escala, escala, escala)
-  drill.rotation.set(0, 0, 0)
+  if (!instrumento) return
+  escala = 1
+  instrumento.scale.setScalar(escala)
+  instrumento.rotation.set(0, 0, 0)
 }
 
 function redimensionar() {
@@ -203,7 +208,7 @@ function redimensionar() {
 
 function iniciarAR() {
   criarCena()
-  carregarFuradeira()
+  carregarInstrumento()
   criarReticle()
   criarBotaoAR()
 

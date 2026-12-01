@@ -1,19 +1,32 @@
 export const produtos = [
   {
-    id: 1,
-    nome: 'Furadeira FORJA RX—650',
-    preco: 249.90,
-    descricao: 'Veja esta furadeira no seu ambiente usando realidade aumentada.',
-    imagem: '/img/furadeira.png',
-    modelo3d: '/models/furadeira.glb',
-    ficha: {
-      potencia: '650 W',
-      tensao: '127 V / 220 V',
-      mandril: '13 mm',
-      rotacao: '0–2.800 rpm',
-      impacto: 'Sim',
-      peso: '1,8 kg',
-      uso: 'Madeira, metal e alvenaria'
-    }
-  }
+    id: 'guitarra',
+    nome: 'Guitarra elétrica',
+    categoria: 'Cordas',
+    codigo: 'ST-06',
+    descricao: 'Explore a guitarra em 3D e visualize o instrumento no seu espaço com realidade aumentada.',
+    modelo3d: '/models/32809140-guitar-32.glb',
+    tamanhoAR: 1,
+    ficha: [
+      { nome: 'Categoria', valor: 'Instrumento de cordas' },
+      { nome: 'Modelo 3D', valor: 'Guitarra elétrica' },
+      { nome: 'Experiência', valor: 'Realidade aumentada' },
+      { nome: 'Visualização', valor: '360° interativo' },
+    ],
+  },
+  {
+    id: 'piano',
+    nome: 'Piano de cauda',
+    categoria: 'Teclas',
+    codigo: 'PG-88',
+    descricao: 'Veja os detalhes do piano de cauda em 3D e experimente sua presença no ambiente.',
+    modelo3d: '/models/manseok_kim-grand-piano-2114.glb',
+    tamanhoAR: 1.6,
+    ficha: [
+      { nome: 'Categoria', valor: 'Instrumento de teclas' },
+      { nome: 'Modelo 3D', valor: 'Piano de cauda' },
+      { nome: 'Experiência', valor: 'Realidade aumentada' },
+      { nome: 'Visualização', valor: '360° interativo' },
+    ],
+  },
 ]

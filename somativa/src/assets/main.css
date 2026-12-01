@@ -1,17 +1,17 @@
 @import './base.css';
 
 :root {
-  --ink: #171915;
-  --paper: #f1efe7;
-  --lime: #c8ff32;
-  --orange: #ff5b35;
-  --line: rgba(23, 25, 21, 0.15);
+  --ink: #211d36;
+  --paper: #f5f0e5;
+  --lime: #e1ae55;
+  --orange: #d76b58;
+  --line: rgba(33, 29, 54, 0.15);
 }
 
 body {
   background:
-    linear-gradient(rgba(23, 25, 21, 0.035) 1px, transparent 1px),
-    linear-gradient(90deg, rgba(23, 25, 21, 0.035) 1px, transparent 1px),
+    linear-gradient(rgba(33, 29, 54, 0.035) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(33, 29, 54, 0.035) 1px, transparent 1px),
     var(--paper);
   background-size: 32px 32px;
   color: var(--ink);
@@ -28,7 +28,7 @@ button, a { font: inherit; }
   align-items: center;
   justify-content: space-between;
   border-bottom: 1px solid var(--ink);
-  background: rgba(241, 239, 231, 0.92);
+  background: rgba(245, 240, 229, 0.92);
 }
 
 .marca {
@@ -132,14 +132,14 @@ button, a { font: inherit; }
   min-height: 520px;
   overflow: hidden;
   border-right: 2px solid var(--ink);
-  background: #dad8ce;
+  background: #e1daca;
 }
 .grade {
   position: absolute;
   inset: 0;
   background:
-    linear-gradient(90deg, transparent 49.7%, rgba(23,25,21,.14) 50%, transparent 50.3%),
-    linear-gradient(transparent 49.7%, rgba(23,25,21,.14) 50%, transparent 50.3%);
+    linear-gradient(90deg, transparent 49.7%, rgba(33,29,54,.12) 50%, transparent 50.3%),
+    linear-gradient(transparent 49.7%, rgba(33,29,54,.12) 50%, transparent 50.3%);
   background-size: 84px 84px;
 }
 .tag-3d {
@@ -154,15 +154,6 @@ button, a { font: inherit; }
   font-weight: 900;
   letter-spacing: 0.12em;
 }
-.produto-img {
-  position: relative;
-  z-index: 1;
-  width: 88%;
-  max-height: 470px;
-  object-fit: contain;
-  filter: drop-shadow(20px 24px 18px rgba(23,25,21,.2));
-  transform: rotate(-4deg);
-}
 .eixo {
   position: absolute;
   z-index: 2;
@@ -173,11 +164,42 @@ button, a { font: inherit; }
 .eixo-x { left: 18px; }
 .eixo-y { left: 34px; color: var(--orange); }
 
+.seletor-instrumentos {
+  display: flex;
+  gap: 10px;
+  margin: 0 0 22px 130px;
+}
+.instrumento-opcao {
+  min-width: 150px;
+  padding: 10px 15px;
+  border: 1px solid var(--ink);
+  background: #fffdf8;
+  color: var(--ink);
+  text-align: left;
+  font-size: 13px;
+  font-weight: 900;
+  cursor: pointer;
+  transition: background 150ms ease, transform 150ms ease;
+}
+.instrumento-opcao span {
+  display: block;
+  margin-bottom: 3px;
+  color: #777184;
+  font-size: 9px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+.instrumento-opcao.ativo {
+  background: var(--lime);
+  box-shadow: 4px 4px 0 var(--ink);
+}
+.instrumento-opcao:hover { transform: translateY(-2px); }
+
 .produto-conteudo {
   display: flex;
   flex-direction: column;
   padding: 28px;
-  background: #fff;
+  background: #fffdf8;
 }
 .produto-topo {
   display: flex;
@@ -254,7 +276,7 @@ button, a { font: inherit; }
 .btn {
   min-height: 58px;
   border: 2px solid var(--ink);
-  background: #fff;
+  background: #fffdf8;
   color: var(--ink);
   font-size: 12px;
   font-weight: 950;
@@ -295,7 +317,6 @@ button, a { font: inherit; }
   .cabecalho { grid-template-columns: 84px 1fr; }
   .card-produto { grid-template-columns: 1fr; box-shadow: 8px 8px 0 var(--lime); }
   .produto-visual { min-height: 390px; border-right: 0; border-bottom: 2px solid var(--ink); }
-  .produto-img { max-height: 350px; }
   .acoes { margin-top: 20px; }
 }
 
@@ -307,8 +328,9 @@ button, a { font: inherit; }
   .indice { margin-bottom: 12px; }
   .cabecalho h1 { font-size: 44px; line-height: .88; }
   .subtitulo { margin-top: 16px; }
+  .seletor-instrumentos { margin: 0 0 18px; }
+  .instrumento-opcao { min-width: 0; flex: 1; padding: 9px 10px; font-size: 12px; }
   .produto-visual { min-height: 300px; }
-  .produto-img { max-height: 270px; }
   .produto-conteudo { padding: 20px; }
   .acoes { grid-template-columns: 1fr; }
   .viewer-controles { width: calc(100% - 20px); justify-content: center; flex-wrap: wrap; }

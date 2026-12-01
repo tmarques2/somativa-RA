@@ -20,9 +20,9 @@ let stream
 let renderer
 let scene
 let camera
-let drill
+let instrumento
 let animacao
-let escala = 0.85
+let escala = 1
 
 function configurarCena3D() {
   // Cena transparente: o vídeo continuará visível atrás do canvas.
@@ -34,7 +34,7 @@ function configurarCena3D() {
     0.01,
     20,
   )
-  camera.position.z = 2
+  camera.position.z = 3.2
 
   renderer = new THREE.WebGLRenderer({
     canvas: canvasRef.value,
@@ -46,16 +46,26 @@ function configurarCena3D() {
 
   scene.add(new THREE.HemisphereLight(0xffffff, 0x444444, 3))
 
-  // Carrega o mesmo arquivo .GLB usado no modo RA do celular.
   const loader = new GLTFLoader()
   loader.load(
     props.produto.modelo3d,
     (gltf) => {
-      drill = gltf.scene
-      drill.scale.set(escala, escala, escala)
-      drill.position.set(0, -0.2, 0)
-      scene.add(drill)
-      mensagem.value = 'Webcam ativa. A furadeira 3D está sobre o vídeo.'
+      const bounds = new THREE.Box3().setFromObject(gltf.scene)
+      const size = bounds.getSize(new THREE.Vector3())
+      const center = bounds.getCenter(new THREE.Vector3())
+      const escalaModelo = 1.8 / Math.max(size.x, size.y, size.z)
+      instrumento = new THREE.Group()
+      gltf.scene.scale.setScalar(escalaModelo)
+      gltf.scene.position.set(
+        -center.x * escalaModelo,
+        -center.y * escalaModelo,
+        -center.z * escalaModelo,
+      )
+      instrumento.add(gltf.scene)
+      instrumento.scale.setScalar(escala)
+      instrumento.position.set(0, -0.35, 0)
+      scene.add(instrumento)
+      mensagem.value = 'Câmera ativa. Explore o instrumento em 3D no seu espaço.'
     },
     undefined,
     (erro) => {
@@ -66,9 +76,9 @@ function configurarCena3D() {
 }
 
 function animar() {
-  if (drill) {
+  if (instrumento) {
     // Rotação lenta para deixar claro que o objeto é 3D.
-    drill.rotation.y += 0.008
+    instrumento.rotation.y += 0.008
   }
 
   renderer.render(scene, camera)
@@ -77,27 +87,27 @@ function animar() {
 
 
 function aumentar() {
-  if (!drill) return
+  if (!instrumento) return
   escala = Math.min(escala + 0.15, 2.2)
-  drill.scale.set(escala, escala, escala)
+  instrumento.scale.setScalar(escala)
 }
 
 function diminuir() {
-  if (!drill) return
+  if (!instrumento) return
   escala = Math.max(escala - 0.15, 0.25)
-  drill.scale.set(escala, escala, escala)
+  instrumento.scale.setScalar(escala)
 }
 
 function girar() {
-  if (drill) drill.rotation.y += Math.PI / 4
+  if (instrumento) instrumento.rotation.y += Math.PI / 4
 }
 
 function resetar() {
-  if (!drill) return
-  escala = 0.85
-  drill.scale.set(escala, escala, escala)
-  drill.rotation.set(0, 0, 0)
-  drill.position.set(0, -0.2, 0)
+  if (!instrumento) return
+  escala = 1
+  instrumento.scale.setScalar(escala)
+  instrumento.rotation.set(0, 0, 0)
+  instrumento.position.set(0, -0.35, 0)
 }
 
 function redimensionar() {

@@ -3,17 +3,21 @@ import { onMounted, ref } from 'vue'
 import { produtos as produtosLocais } from './data/produtos'
 import { buscarProdutos } from './services/api'
 import ProductCard from './components/ProductCard.vue'
-import ARDrillViewer from './components/ARDrillViewer.vue'
-import WebcamDrillViewer from './components/WebcamDrillViewer.vue'
+import ARMusicViewer from './components/ARMusicViewer.vue'
+import WebcamMusicViewer from './components/WebcamMusicViewer.vue'
 
 const modo = ref(null)
+const produtos = ref(produtosLocais)
 const produto = ref(produtosLocais[0])
 const apiStatus = ref('carregando')
 
 onMounted(async () => {
   try {
     const dados = await buscarProdutos()
-    if (dados?.length) produto.value = dados[0]
+    if (dados?.length) {
+      produtos.value = dados
+      produto.value = dados.find((item) => item.id === produto.value.id) ?? dados[0]
+    }
     apiStatus.value = 'conectado'
   } catch (erro) {
     console.warn('API local indisponível:', erro)
@@ -25,9 +29,9 @@ onMounted(async () => {
 <template>
   <main class="pagina">
     <nav class="barra-superior" aria-label="Navegação principal">
-      <a class="marca" href="#" aria-label="FORJA laboratório">
-        <span class="marca-selo">F</span>
-        <span>FORJA<span class="marca-lab">LAB</span></span>
+      <a class="marca" href="#" aria-label="Sonora laboratório de instrumentos">
+        <span class="marca-selo">S</span>
+        <span>SONORA<span class="marca-lab">LAB</span></span>
       </a>
       <div class="status-catalogo">
         <span class="ponto"></span>
@@ -37,10 +41,24 @@ onMounted(async () => {
 
     <section class="conteudo-principal">
       <div class="cabecalho">
-        <p class="indice">PRODUTO / 01</p>
-        <h1>Teste a potência.<br /><em>Antes de comprar.</em></h1>
-        <p class="subtitulo">Prototipagem de ferramenta em ambiente real com realidade aumentada.</p>
+        <p class="indice">SOM / EM 3D</p>
+        <h1>Encontre seu som.<br /><em>Antes de tocar.</em></h1>
+        <p class="subtitulo">Explore instrumentos musicais em 3D e veja como ficam no seu espaço.</p>
       </div>
+
+      <nav class="seletor-instrumentos" aria-label="Escolha um instrumento">
+        <button
+          v-for="item in produtos"
+          :key="item.id"
+          class="instrumento-opcao"
+          :class="{ ativo: produto.id === item.id }"
+          :aria-pressed="produto.id === item.id"
+          @click="produto = item"
+        >
+          <span>{{ item.categoria }}</span>
+          {{ item.nome }}
+        </button>
+      </nav>
 
       <ProductCard
         :produto="produto"
@@ -49,13 +67,13 @@ onMounted(async () => {
       />
     </section>
 
-    <ARDrillViewer
+    <ARMusicViewer
       v-if="modo === 'celular'"
       :produto="produto"
       @fechar="modo = null"
     />
 
-    <WebcamDrillViewer
+    <WebcamMusicViewer
       v-if="modo === 'notebook'"
       :produto="produto"
       @fechar="modo = null"
