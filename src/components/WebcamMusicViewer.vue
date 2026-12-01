@@ -15,14 +15,20 @@ const emit = defineEmits(['fechar'])
 const videoRef = ref(null)
 const canvasRef = ref(null)
 const mensagem = ref('Ativando o laboratório espacial…')
+const falhaCamera = ref(false)
 
 let stream
 let renderer
 let scene
 let camera
 let instrumento
-let animacao
 let escala = 1
+let ponteiroAtivo = null
+let ultimaPosicao = { x: 0, y: 0 }
+
+function renderizar() {
+  if (renderer && scene && camera) renderer.render(scene, camera)
+}
 
 function configurarCena3D() {
   // Cena transparente: o vídeo continuará visível atrás do canvas.
@@ -65,7 +71,8 @@ function configurarCena3D() {
       instrumento.scale.setScalar(escala)
       instrumento.position.set(0, -0.35, 0)
       scene.add(instrumento)
-      mensagem.value = 'Câmera ativa. Explore o instrumento em 3D no seu espaço.'
+      mensagem.value = 'Arraste o instrumento para girar em qualquer direção.'
+      renderizar()
     },
     undefined,
     (erro) => {
@@ -75,31 +82,43 @@ function configurarCena3D() {
   )
 }
 
-function animar() {
-  if (instrumento) {
-    // Rotação lenta para deixar claro que o objeto é 3D.
-    instrumento.rotation.y += 0.008
-  }
-
-  renderer.render(scene, camera)
-  animacao = requestAnimationFrame(animar)
+function iniciarArraste(evento) {
+  if (!instrumento) return
+  evento.preventDefault()
+  ponteiroAtivo = evento.pointerId
+  ultimaPosicao = { x: evento.clientX, y: evento.clientY }
+  canvasRef.value.setPointerCapture(evento.pointerId)
 }
 
+function arrastar(evento) {
+  if (!instrumento || ponteiroAtivo !== evento.pointerId) return
+
+  instrumento.rotation.y += (evento.clientX - ultimaPosicao.x) * 0.01
+  instrumento.rotation.x += (evento.clientY - ultimaPosicao.y) * 0.01
+  ultimaPosicao = { x: evento.clientX, y: evento.clientY }
+  renderizar()
+}
+
+function encerrarArraste(evento) {
+  if (ponteiroAtivo !== evento.pointerId) return
+  ponteiroAtivo = null
+  if (canvasRef.value.hasPointerCapture(evento.pointerId)) {
+    canvasRef.value.releasePointerCapture(evento.pointerId)
+  }
+}
 
 function aumentar() {
   if (!instrumento) return
   escala = Math.min(escala + 0.15, 2.2)
   instrumento.scale.setScalar(escala)
+  renderizar()
 }
 
 function diminuir() {
   if (!instrumento) return
   escala = Math.max(escala - 0.15, 0.25)
   instrumento.scale.setScalar(escala)
-}
-
-function girar() {
-  if (instrumento) instrumento.rotation.y += Math.PI / 4
+  renderizar()
 }
 
 function resetar() {
@@ -108,6 +127,7 @@ function resetar() {
   instrumento.scale.setScalar(escala)
   instrumento.rotation.set(0, 0, 0)
   instrumento.position.set(0, -0.35, 0)
+  renderizar()
 }
 
 function redimensionar() {
@@ -115,35 +135,63 @@ function redimensionar() {
   camera.aspect = window.innerWidth / window.innerHeight
   camera.updateProjectionMatrix()
   renderer.setSize(window.innerWidth, window.innerHeight)
+  renderizar()
 }
 
-onMounted(async () => {
+async function abrirCamera() {
+  falhaCamera.value = false
+  mensagem.value = 'Ativando o laboratório espacial…'
+
   try {
-    // Pede permissão para usar a webcam do notebook.
+    if (!window.isSecureContext) {
+      throw new Error('CONEXAO_NAO_SEGURA')
+    }
+
+    if (!navigator.mediaDevices?.getUserMedia) {
+      throw new Error('CAMERA_INDISPONIVEL')
+    }
+
     stream = await navigator.mediaDevices.getUserMedia({
       video: {
         width: { ideal: 1280 },
         height: { ideal: 720 },
+        facingMode: { ideal: 'environment' },
       },
       audio: false,
     })
 
-    // Mostra a imagem da câmera no elemento <video>.
     videoRef.value.srcObject = stream
     await videoRef.value.play()
 
-    configurarCena3D()
-    animar()
-    window.addEventListener('resize', redimensionar)
+    if (!renderer) {
+      configurarCena3D()
+      window.addEventListener('resize', redimensionar)
+    }
   } catch (erro) {
     console.error('Erro ao abrir webcam:', erro)
-    mensagem.value = 'Não foi possível abrir a câmera. Verifique a permissão do navegador.'
+    stream?.getTracks().forEach((track) => track.stop())
+    stream = null
+    if (videoRef.value) videoRef.value.srcObject = null
+    falhaCamera.value = true
+
+    if (erro?.message === 'CONEXAO_NAO_SEGURA') {
+      mensagem.value = 'A câmera no celular exige que o site seja aberto por uma conexão HTTPS segura.'
+    } else if (erro?.message === 'CAMERA_INDISPONIVEL' || erro?.name === 'NotFoundError') {
+      mensagem.value = 'Não foi encontrada uma câmera disponível neste aparelho.'
+    } else if (erro?.name === 'NotAllowedError' || erro?.name === 'PermissionDeniedError') {
+      mensagem.value = 'Acesso à câmera negado. Permita a câmera nas configurações do navegador e tente novamente.'
+    } else if (erro?.name === 'NotReadableError') {
+      mensagem.value = 'A câmera está sendo usada por outro aplicativo. Feche-o e tente novamente.'
+    } else {
+      mensagem.value = 'Não foi possível abrir a câmera. Verifique a permissão do navegador e tente novamente.'
+    }
   }
-})
+}
+
+onMounted(abrirCamera)
 
 onBeforeUnmount(() => {
   window.removeEventListener('resize', redimensionar)
-  cancelAnimationFrame(animacao)
 
   // Desliga fisicamente a webcam quando o componente é fechado.
   stream?.getTracks().forEach((track) => track.stop())
@@ -158,17 +206,24 @@ onBeforeUnmount(() => {
     <video ref="videoRef" autoplay playsinline muted></video>
 
     <!-- Three.js desenha o modelo 3D neste canvas transparente. -->
-    <canvas ref="canvasRef"></canvas>
+    <canvas
+      ref="canvasRef"
+      @pointerdown="iniciarArraste"
+      @pointermove="arrastar"
+      @pointerup="encerrarArraste"
+      @pointercancel="encerrarArraste"
+      @lostpointercapture="encerrarArraste"
+    ></canvas>
 
     <div class="painel-webcam">
       <button @click="emit('fechar')">✕ Fechar</button>
       <p>{{ mensagem }}</p>
+      <button v-if="falhaCamera" @click="abrirCamera">Tentar novamente</button>
     </div>
 
     <div class="viewer-controles">
       <button @click="diminuir">− Diminuir</button>
       <button @click="aumentar">＋ Aumentar</button>
-      <button @click="girar">↻ Girar</button>
       <button @click="resetar">⟳ Resetar</button>
     </div>
   </section>
@@ -193,7 +248,13 @@ canvas {
 }
 
 canvas {
-  pointer-events: none;
+  pointer-events: auto;
+  touch-action: none;
+  cursor: grab;
+}
+
+canvas:active {
+  cursor: grabbing;
 }
 
 .painel-webcam {

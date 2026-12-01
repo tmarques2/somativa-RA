@@ -31,6 +31,15 @@ npm install
 npm run dev
 ```
 
+Vite mostra um endereço `Network` no terminal. Abra esse endereço no celular
+conectado à mesma rede Wi-Fi do computador. Se o Windows perguntar, permita o
+acesso do Node.js à rede privada.
+
+O acesso pela rede local usa HTTP; navegadores móveis exigem HTTPS para liberar
+a câmera e os recursos de realidade aumentada. Para usar esses recursos no
+celular, o servidor também precisa ser configurado com um certificado HTTPS
+confiável pelo aparelho.
+
 ### Compile and Minify for Production
 
 ```sh
