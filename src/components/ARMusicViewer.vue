@@ -15,6 +15,7 @@ const props = defineProps({
 
 const emit = defineEmits(['fechar'])
 const container = ref(null)
+const viewer = ref(null)
 const mensagem = ref('Toque em “INICIAR RA” e procure uma superfície estável.')
 
 // Variáveis usadas durante a sessão 3D / WebXR.
@@ -26,6 +27,7 @@ let reticle
 let hitTestSource = null
 let hitTestSourceRequested = false
 let arButtonElement = null
+let arButtonObserver = null
 let escala = 1
 
 function criarCena() {
@@ -105,7 +107,24 @@ function criarBotaoAR() {
   })
 
   arButtonElement.id = 'botao-three-ar'
-  document.body.appendChild(arButtonElement)
+  viewer.value.appendChild(arButtonElement)
+
+  const traducoes = new Map([
+    ['START AR', 'INICIAR RA'],
+    ['STOP AR', 'ENCERRAR RA'],
+    ['AR NOT SUPPORTED', 'RA NÃO SUPORTADA'],
+    ['AR NOT ALLOWED', 'RA NÃO PERMITIDA'],
+  ])
+  arButtonObserver = new MutationObserver(() => {
+    const texto = arButtonElement.textContent.trim()
+    const traducao = traducoes.get(texto)
+    if (traducao && texto !== traducao) arButtonElement.textContent = traducao
+  })
+  arButtonObserver.observe(arButtonElement, {
+    childList: true,
+    characterData: true,
+    subtree: true,
+  })
 }
 
 async function prepararHitTest(frame) {
@@ -236,6 +255,7 @@ onBeforeUnmount(() => {
   }
 
   // Remove o botão criado pelo ARButton.
+  arButtonObserver?.disconnect()
   arButtonElement?.remove()
 
   // Remove o canvas do Three.js.
@@ -245,7 +265,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <section class="ar-viewer">
+  <section ref="viewer" class="ar-viewer">
     <!-- O renderer coloca o canvas Three.js dentro desta div. -->
     <div ref="container" class="canvas-ar"></div>
 
@@ -274,6 +294,23 @@ onBeforeUnmount(() => {
 .canvas-ar {
   width: 100vw;
   height: 100vh;
+}
+
+.ar-viewer :deep(#botao-three-ar) {
+  bottom: 90px !important;
+  left: 50% !important;
+  z-index: 10003 !important;
+  width: auto !important;
+  min-width: 150px;
+  padding: 14px 18px !important;
+  transform: translateX(-50%);
+  border: 2px solid #211d36 !important;
+  border-radius: 0 !important;
+  background: #e1ae55 !important;
+  color: #211d36 !important;
+  font: inherit !important;
+  font-weight: 900 !important;
+  opacity: 1 !important;
 }
 
 .painel-ar {
@@ -307,5 +344,11 @@ onBeforeUnmount(() => {
   border-radius: 10px;
   background: rgba(0, 0, 0, 0.58);
   text-align: center;
+}
+
+@media (max-width: 560px) {
+  .ar-viewer :deep(#botao-three-ar) {
+    bottom: calc(160px + env(safe-area-inset-bottom)) !important;
+  }
 }
 </style>
