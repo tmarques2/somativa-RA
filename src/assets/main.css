@@ -333,6 +333,11 @@ button, a { font: inherit; }
   .produto-visual { min-height: 300px; }
   .produto-conteudo { padding: 20px; }
   .acoes { grid-template-columns: 1fr; }
-  .viewer-controles { width: calc(100% - 20px); justify-content: center; flex-wrap: wrap; }
+  .viewer-controles {
+    bottom: calc(100px + env(safe-area-inset-bottom));
+    width: calc(100% - 20px);
+    justify-content: center;
+    flex-wrap: wrap;
+  }
   .viewer-controles button { padding: 8px 10px; font-size: 12px; }
 }
