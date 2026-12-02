@@ -37,7 +37,9 @@ const podeIniciar = computed(() => (
 ))
 
 const mensagemEstado = computed(() => {
-  if (modoAlerta.value) return 'Aponte para o objeto real e toque para fixar um alerta neste local.'
+  if (modoAlerta.value) {
+    return 'Aponte para o local que deseja destacar e toque para fixar um aviso visual. O app não identifica objetos automaticamente.'
+  }
   if (montagemAtiva.value) {
     const etapas = [
       'Alinhando o instrumento...',
@@ -221,7 +223,7 @@ function criarAlertaAncorado() {
   contexto.fillText('PONTO DE ATENÇÃO', 104, 61)
   contexto.fillStyle = '#f4c4bd'
   contexto.font = '20px Arial'
-  contexto.fillText('Marcação manual neste objeto', 104, 98)
+  contexto.fillText('Ponto marcado manualmente', 104, 98)
 
   const textura = new THREE.CanvasTexture(canvas)
   textura.colorSpace = THREE.SRGBColorSpace
@@ -616,7 +618,7 @@ onBeforeUnmount(() => {
             @click="alternarModoAlerta"
           >
             <span aria-hidden="true">!</span>
-            {{ modoAlerta ? 'CANCELAR ALERTA' : 'MARCAR OBJETO' }}
+            {{ modoAlerta ? 'CANCELAR' : 'FIXAR AVISO' }}
           </button>
           <button
             v-if="quantidadeAlertas"
