@@ -2,6 +2,7 @@
 import { onMounted, onBeforeUnmount, ref } from 'vue'
 import * as THREE from 'three'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
+import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js'
 
 const props = defineProps({
   produto: {
@@ -53,6 +54,7 @@ function configurarCena3D() {
   scene.add(new THREE.HemisphereLight(0xffffff, 0x444444, 3))
 
   const loader = new GLTFLoader()
+  loader.setMeshoptDecoder(MeshoptDecoder)
   loader.load(
     props.produto.modelo3d,
     (gltf) => {

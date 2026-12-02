@@ -2,6 +2,7 @@
 import { onBeforeUnmount, onMounted, ref } from 'vue'
 import * as THREE from 'three'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
+import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js'
 
 const props = defineProps({
   src: { type: String, required: true },
@@ -45,7 +46,9 @@ onMounted(() => {
   observador.observe(canvas.value)
   redimensionar()
 
-  new GLTFLoader().load(
+  const loader = new GLTFLoader()
+  loader.setMeshoptDecoder(MeshoptDecoder)
+  loader.load(
     props.src,
     (gltf) => {
       if (!ativo) return

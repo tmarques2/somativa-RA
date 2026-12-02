@@ -2,6 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import * as THREE from 'three'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
+import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js'
 
 const props = defineProps({
   produto: {
@@ -19,19 +20,37 @@ const modeloCarregando = ref(true)
 const progressoModelo = ref(0)
 const erroModelo = ref('')
 const erroSessao = ref('')
+const iniciandoSessao = ref(false)
 const superficieEncontrada = ref(false)
 const instrumentoPosicionado = ref(false)
+const modoAlerta = ref(false)
+const quantidadeAlertas = ref(0)
+const montagemAtiva = ref(false)
+const etapaMontagem = ref(0)
+const progressoMontagem = ref(0)
 
 const podeIniciar = computed(() => (
   suporteAR.value === 'disponivel'
   && !modeloCarregando.value
   && !erroModelo.value
+  && !iniciandoSessao.value
 ))
 
 const mensagemEstado = computed(() => {
+  if (modoAlerta.value) return 'Aponte para o objeto real e toque para fixar um alerta neste local.'
+  if (montagemAtiva.value) {
+    const etapas = [
+      'Alinhando o instrumento...',
+      'Posicionando no ambiente...',
+      'Finalizando a montagem demonstrativa...',
+    ]
+    return etapas[etapaMontagem.value - 1] ?? 'Montagem demonstrativa em andamento...'
+  }
   if (erroSessao.value) return erroSessao.value
   if (erroModelo.value) return erroModelo.value
   if (!emRA.value) return 'Preparando sua experiência...'
+  if (etapaMontagem.value === 3) return 'Montagem demonstrativa concluída.'
+  if (quantidadeAlertas.value) return `${quantidadeAlertas.value} alerta(s) fixado(s) no ambiente.`
   if (instrumentoPosicionado.value) return 'Instrumento posicionado. Toque em outro ponto para reposicionar.'
   if (superficieEncontrada.value) return 'Superfície encontrada. Toque nela para posicionar o instrumento.'
   return 'Mova o celular devagar para encontrar uma superfície.'
@@ -42,9 +61,14 @@ let camera
 let renderer
 let instrumento
 let reticle
+let setasDirecionais
 let hitTestSource = null
 let escala = 1
 let sessionAtual = null
+let alertasAncorados = []
+let inicioMontagem = null
+let posicaoInicialMontagem = null
+let rotacaoInicialMontagem = 0
 
 function criarCena() {
   // 1) Cria o “palco” 3D.
@@ -75,6 +99,7 @@ function criarCena() {
 
 function carregarInstrumento() {
   const loader = new GLTFLoader()
+  loader.setMeshoptDecoder(MeshoptDecoder)
 
   loader.load(
     props.produto.modelo3d,
@@ -129,10 +154,120 @@ function criarReticle() {
   scene.add(reticle)
 }
 
+function criarSetasDirecionais() {
+  setasDirecionais = new THREE.Group()
+  const apontamentos = [
+    { origem: [-0.22, 0.025, 0], direcao: [1, 0, 0] },
+    { origem: [0.22, 0.025, 0], direcao: [-1, 0, 0] },
+    { origem: [0, 0.025, -0.22], direcao: [0, 0, 1] },
+    { origem: [0, 0.025, 0.22], direcao: [0, 0, -1] },
+  ]
+
+  apontamentos.forEach(({ origem, direcao }) => {
+    const seta = new THREE.ArrowHelper(
+      new THREE.Vector3(...direcao),
+      new THREE.Vector3(...origem),
+      0.14,
+      0xe1ae55,
+      0.045,
+      0.035,
+    )
+    setasDirecionais.add(seta)
+  })
+
+  setasDirecionais.visible = false
+  scene.add(setasDirecionais)
+}
+
+function criarAlertaAncorado() {
+  if (!reticle?.visible) return
+
+  const alerta = new THREE.Group()
+  const marcador = new THREE.Mesh(
+    new THREE.RingGeometry(0.07, 0.095, 32).rotateX(-Math.PI / 2),
+    new THREE.MeshBasicMaterial({
+      color: 0xff6b61,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    }),
+  )
+  alerta.add(marcador)
+
+  const canvas = document.createElement('canvas')
+  canvas.width = 512
+  canvas.height = 144
+  const contexto = canvas.getContext('2d')
+  if (!contexto) {
+    erroSessao.value = 'Não foi possível desenhar o alerta neste navegador.'
+    modoAlerta.value = false
+    return
+  }
+
+  contexto.fillStyle = 'rgba(24, 18, 21, 0.94)'
+  contexto.fillRect(0, 0, canvas.width, canvas.height)
+  contexto.fillStyle = '#ff6b61'
+  contexto.fillRect(0, 0, 12, canvas.height)
+  contexto.beginPath()
+  contexto.moveTo(52, 33)
+  contexto.lineTo(82, 91)
+  contexto.lineTo(22, 91)
+  contexto.closePath()
+  contexto.fill()
+  contexto.fillStyle = '#241719'
+  contexto.font = '900 42px Arial'
+  contexto.fillText('!', 47, 78)
+  contexto.fillStyle = '#fff7f2'
+  contexto.font = '900 28px Arial'
+  contexto.fillText('PONTO DE ATENÇÃO', 104, 61)
+  contexto.fillStyle = '#f4c4bd'
+  contexto.font = '20px Arial'
+  contexto.fillText('Marcação manual neste objeto', 104, 98)
+
+  const textura = new THREE.CanvasTexture(canvas)
+  textura.colorSpace = THREE.SRGBColorSpace
+  const etiqueta = new THREE.Sprite(new THREE.SpriteMaterial({
+    map: textura,
+    transparent: true,
+    depthTest: false,
+  }))
+  etiqueta.position.set(0, 0.24, 0)
+  etiqueta.scale.set(0.6, 0.17, 1)
+  alerta.add(etiqueta)
+
+  alerta.position.setFromMatrixPosition(reticle.matrix)
+  alerta.quaternion.setFromRotationMatrix(reticle.matrix)
+  alerta.position.y += 0.012
+  scene.add(alerta)
+  alertasAncorados.push(alerta)
+  quantidadeAlertas.value = alertasAncorados.length
+  modoAlerta.value = false
+}
+
+function limparAlertas() {
+  alertasAncorados.forEach((alerta) => {
+    scene.remove(alerta)
+    alerta.traverse((objeto) => {
+      objeto.geometry?.dispose()
+      const materiais = Array.isArray(objeto.material) ? objeto.material : [objeto.material]
+      materiais.forEach((material) => {
+        material.map?.dispose()
+        material.dispose()
+      })
+    })
+  })
+  alertasAncorados = []
+  quantidadeAlertas.value = 0
+}
+
 async function prepararHitTest(session) {
   try {
     const viewerSpace = await session.requestReferenceSpace('viewer')
-    hitTestSource = await session.requestHitTestSource({ space: viewerSpace })
+    const fonte = await session.requestHitTestSource({ space: viewerSpace })
+    if (session !== sessionAtual) {
+      fonte.cancel()
+      return
+    }
+    hitTestSource = fonte
   } catch (erro) {
     console.error('Erro ao preparar hit-test:', erro)
     erroSessao.value = 'Não foi possível detectar superfícies neste aparelho.'
@@ -151,21 +286,88 @@ function renderAR(_time, frame) {
 
       if (pose) {
         reticle.matrix.fromArray(pose.transform.matrix)
+        setasDirecionais.position.setFromMatrixPosition(reticle.matrix)
+        setasDirecionais.quaternion.setFromRotationMatrix(reticle.matrix)
+        setasDirecionais.visible = !instrumentoPosicionado.value || modoAlerta.value
+      } else {
+        setasDirecionais.visible = false
       }
     }
   }
 
+  atualizarMontagem(_time)
   renderer.render(scene, camera)
 }
 
 function posicionarInstrumento() {
   if (!reticle?.visible || !instrumento) return
+  if (montagemAtiva.value) pularMontagem()
+  montagemAtiva.value = false
+  etapaMontagem.value = 0
 
   instrumento.position.setFromMatrixPosition(reticle.matrix)
   instrumento.quaternion.setFromRotationMatrix(reticle.matrix)
   instrumento.position.y += 0.01
   instrumento.visible = true
   instrumentoPosicionado.value = true
+}
+
+function selecionarPontoAR() {
+  if (modoAlerta.value) {
+    criarAlertaAncorado()
+    return
+  }
+  posicionarInstrumento()
+}
+
+function alternarModoAlerta() {
+  if (montagemAtiva.value) pularMontagem()
+  modoAlerta.value = !modoAlerta.value
+}
+
+function iniciarMontagem() {
+  if (!instrumento || !instrumentoPosicionado.value) return
+
+  montagemAtiva.value = true
+  etapaMontagem.value = 1
+  progressoMontagem.value = 0
+  inicioMontagem = null
+  posicaoInicialMontagem = instrumento.position.clone()
+  rotacaoInicialMontagem = instrumento.rotation.y
+}
+
+function atualizarMontagem(time) {
+  if (!montagemAtiva.value || !instrumento) return
+  if (inicioMontagem === null) inicioMontagem = time
+
+  const progresso = Math.min((time - inicioMontagem) / 3600, 1)
+  const suavizado = 1 - ((1 - progresso) ** 3)
+  const progressoVisivel = Math.floor(progresso * 20) / 20
+  if (progressoMontagem.value !== progressoVisivel) {
+    progressoMontagem.value = progressoVisivel
+  }
+  etapaMontagem.value = Math.min(Math.floor(progresso * 3) + 1, 3)
+
+  instrumento.scale.setScalar(escala * (0.08 + 0.92 * suavizado))
+  instrumento.position.y = posicaoInicialMontagem.y + 0.18 * (1 - suavizado)
+  instrumento.rotation.y = rotacaoInicialMontagem - Math.PI * (1 - suavizado)
+
+  if (progresso === 1) {
+    instrumento.scale.setScalar(escala)
+    instrumento.position.copy(posicaoInicialMontagem)
+    instrumento.rotation.y = rotacaoInicialMontagem
+    montagemAtiva.value = false
+  }
+}
+
+function pularMontagem() {
+  if (!instrumento || !posicaoInicialMontagem) return
+  instrumento.scale.setScalar(escala)
+  instrumento.position.copy(posicaoInicialMontagem)
+  instrumento.rotation.y = rotacaoInicialMontagem
+  progressoMontagem.value = 1
+  etapaMontagem.value = 3
+  montagemAtiva.value = false
 }
 
 function aumentar() {
@@ -224,6 +426,7 @@ async function iniciarRA() {
   if (!podeIniciar.value || !navigator.xr) return
 
   erroSessao.value = ''
+  iniciandoSessao.value = true
   let session
 
   try {
@@ -232,7 +435,7 @@ async function iniciarRA() {
       domOverlay: { root: overlay.value },
     })
     sessionAtual = session
-    session.addEventListener('select', posicionarInstrumento)
+    session.addEventListener('select', selecionarPontoAR)
     session.addEventListener('end', encerrarSessao, { once: true })
 
     renderer.xr.setReferenceSpaceType('local')
@@ -247,17 +450,25 @@ async function iniciarRA() {
         console.error('Erro ao encerrar a sessão de RA:', erroAoEncerrar)
       })
     }
+  } finally {
+    iniciandoSessao.value = false
   }
 }
 
 function encerrarSessao() {
   sessionAtual = null
+  hitTestSource?.cancel()
   hitTestSource = null
   emRA.value = false
+  modoAlerta.value = false
+  montagemAtiva.value = false
+  etapaMontagem.value = 0
   superficieEncontrada.value = false
   instrumentoPosicionado.value = false
   if (reticle) reticle.visible = false
+  if (setasDirecionais) setasDirecionais.visible = false
   if (instrumento) instrumento.visible = false
+  limparAlertas()
 }
 
 async function fechar() {
@@ -273,6 +484,7 @@ onMounted(() => {
   criarCena()
   carregarInstrumento()
   criarReticle()
+  criarSetasDirecionais()
   renderer.setAnimationLoop(renderAR)
   window.addEventListener('resize', redimensionar)
   void verificarSuporte()
@@ -282,11 +494,24 @@ onBeforeUnmount(() => {
   window.removeEventListener('resize', redimensionar)
   renderer?.setAnimationLoop(null)
   hitTestSource?.cancel()
+  limparAlertas()
   if (sessionAtual) {
     sessionAtual.end().catch((erro) => {
       console.error('Erro ao encerrar a sessão de RA:', erro)
     })
   }
+  scene?.traverse((objeto) => {
+    objeto.geometry?.dispose()
+    const materiais = Array.isArray(objeto.material)
+      ? objeto.material
+      : objeto.material ? [objeto.material] : []
+    materiais.forEach((material) => {
+      Object.values(material).forEach((valor) => {
+        if (valor?.isTexture) valor.dispose()
+      })
+      material.dispose()
+    })
+  })
   renderer?.domElement?.remove()
   renderer?.dispose()
 })
@@ -347,7 +572,9 @@ onBeforeUnmount(() => {
           :disabled="!podeIniciar"
           @click="iniciarRA"
         >
-          <span>{{ modeloCarregando ? 'PREPARANDO EXPERIÊNCIA' : 'INICIAR RA' }}</span>
+          <span>
+            {{ iniciandoSessao ? 'ABRINDO CÂMERA' : modeloCarregando ? 'PREPARANDO EXPERIÊNCIA' : 'INICIAR RA' }}
+          </span>
           <span class="seta-iniciar" aria-hidden="true">↗</span>
         </button>
 
@@ -360,7 +587,47 @@ onBeforeUnmount(() => {
           <p>{{ mensagemEstado }}</p>
         </div>
 
-        <div v-if="instrumentoPosicionado" class="controles-ra" aria-label="Controles do instrumento">
+        <div v-if="etapaMontagem > 0" class="painel-montagem" role="status" aria-live="polite">
+          <div class="rotulo-montagem">
+            <span>MONTAGEM DEMONSTRATIVA</span>
+            <strong>0{{ etapaMontagem }} / 03</strong>
+          </div>
+          <div class="trilha-montagem">
+            <span :style="{ width: `${progressoMontagem * 100}%` }"></span>
+          </div>
+          <p>{{ montagemAtiva ? mensagemEstado : 'Modelo montado e pronto para explorar.' }}</p>
+        </div>
+
+        <div
+          v-if="superficieEncontrada || instrumentoPosicionado || modoAlerta || quantidadeAlertas"
+          class="acoes-ra"
+        >
+          <button
+            v-if="instrumentoPosicionado"
+            class="acao-montagem"
+            @click="montagemAtiva ? pularMontagem() : iniciarMontagem()"
+          >
+            <span aria-hidden="true">↻</span>
+            {{ montagemAtiva ? 'PULAR' : etapaMontagem === 3 ? 'REVER MONTAGEM' : 'VER MONTAGEM' }}
+          </button>
+          <button
+            class="acao-alerta"
+            :class="{ ativo: modoAlerta }"
+            @click="alternarModoAlerta"
+          >
+            <span aria-hidden="true">!</span>
+            {{ modoAlerta ? 'CANCELAR ALERTA' : 'MARCAR OBJETO' }}
+          </button>
+          <button
+            v-if="quantidadeAlertas"
+            class="acao-limpar"
+            aria-label="Limpar alertas marcados"
+            title="Limpar alertas marcados"
+            @click="limparAlertas"
+          >×</button>
+        </div>
+
+        <div v-if="instrumentoPosicionado && !montagemAtiva" class="controles-ra" aria-label="Controles do instrumento">
           <button aria-label="Diminuir tamanho" title="Diminuir tamanho" @click="diminuir">
             <span aria-hidden="true">−</span><small>MENOR</small>
           </button>
@@ -702,6 +969,112 @@ onBeforeUnmount(() => {
   line-height: 1.4;
 }
 
+.painel-montagem {
+  position: absolute;
+  bottom: calc(252px + env(safe-area-inset-bottom));
+  left: 50%;
+  width: min(390px, calc(100% - 32px));
+  padding: 12px 14px;
+  transform: translateX(-50%);
+  border: 1px solid rgba(225, 174, 85, 0.3);
+  border-radius: 14px;
+  background: rgba(14, 15, 19, 0.78);
+  backdrop-filter: blur(14px);
+}
+
+.rotulo-montagem {
+  display: flex;
+  justify-content: space-between;
+  color: #e1ae55;
+  font-size: 9px;
+  font-weight: 900;
+  letter-spacing: 0.1em;
+}
+
+.rotulo-montagem strong {
+  color: #f7f3e9;
+}
+
+.trilha-montagem {
+  height: 3px;
+  margin: 9px 0 7px;
+  overflow: hidden;
+  border-radius: 3px;
+  background: rgba(255, 255, 255, 0.14);
+}
+
+.trilha-montagem span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: #e1ae55;
+  transition: width 100ms linear;
+}
+
+.painel-montagem p {
+  margin: 0;
+  color: #d8d5ce;
+  font-size: 11px;
+}
+
+.acoes-ra {
+  position: absolute;
+  bottom: calc(190px + env(safe-area-inset-bottom));
+  left: 50%;
+  display: flex;
+  width: calc(100% - 28px);
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  transform: translateX(-50%);
+  pointer-events: auto;
+}
+
+.acao-montagem,
+.acao-alerta,
+.acao-limpar {
+  min-height: 42px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  border-radius: 12px;
+  background: rgba(14, 15, 19, 0.82);
+  color: #f7f3e9;
+  font-size: 9px;
+  font-weight: 900;
+  letter-spacing: 0.06em;
+  backdrop-filter: blur(12px);
+  cursor: pointer;
+}
+
+.acao-montagem,
+.acao-alerta {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  padding: 0 12px;
+}
+
+.acao-montagem span,
+.acao-alerta span {
+  color: #e1ae55;
+  font-size: 15px;
+}
+
+.acao-alerta.ativo {
+  border-color: #ff6b61;
+  background: rgba(91, 30, 34, 0.92);
+}
+
+.acao-alerta.ativo span {
+  color: #ff8b7e;
+}
+
+.acao-limpar {
+  width: 42px;
+  color: #ff8b7e;
+  font-size: 22px;
+}
+
 .controles-ra {
   position: absolute;
   bottom: calc(108px + env(safe-area-inset-bottom));
@@ -783,6 +1156,17 @@ onBeforeUnmount(() => {
   .estado-sessao {
     top: calc(max(18px, env(safe-area-inset-top)) + 56px);
     width: calc(100% - 28px);
+  }
+
+  .acoes-ra {
+    bottom: calc(190px + env(safe-area-inset-bottom));
+    gap: 5px;
+  }
+
+  .acao-montagem,
+  .acao-alerta {
+    padding: 0 8px;
+    font-size: 8px;
   }
 
   .controles-ra {

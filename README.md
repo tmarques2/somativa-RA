@@ -40,6 +40,19 @@ a câmera e os recursos de realidade aumentada. Para usar esses recursos no
 celular, o servidor também precisa ser configurado com um certificado HTTPS
 confiável pelo aparelho.
 
+## Experiência de realidade aumentada
+
+A experiência usa WebXR e Three.js no navegador, sem exigir a instalação de um
+aplicativo. Ela depende de um aparelho e navegador compatíveis com `immersive-ar`,
+de conexão HTTPS e da permissão de câmera. Os modelos ativos de guitarra e piano
+estão comprimidos com Meshopt; os visualizadores configuram o decodificador para
+carregá-los.
+
+Na RA, as setas ajudam a localizar a superfície detectada, e “Ver montagem”
+reproduz uma animação demonstrativa do modelo inteiro — não uma montagem real de
+peças separadas. “Marcar objeto” fixa um alerta manualmente no ponto escolhido;
+isso não reconhece objetos de forma automática.
+
 ### Compile and Minify for Production
 
 ```sh
