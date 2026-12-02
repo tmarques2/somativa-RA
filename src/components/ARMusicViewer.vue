@@ -1,9 +1,6 @@
 <script setup>
-import { onMounted, onBeforeUnmount, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import * as THREE from 'three'
-
-// Addons oficiais do Three.js.
-import { ARButton } from 'three/addons/webxr/ARButton.js'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 
 const props = defineProps({
@@ -15,20 +12,39 @@ const props = defineProps({
 
 const emit = defineEmits(['fechar'])
 const container = ref(null)
-const viewer = ref(null)
-const mensagem = ref('Toque em “INICIAR RA” e procure uma superfície estável.')
+const overlay = ref(null)
+const emRA = ref(false)
+const suporteAR = ref('verificando')
+const modeloCarregando = ref(true)
+const progressoModelo = ref(0)
+const erroModelo = ref('')
+const erroSessao = ref('')
+const superficieEncontrada = ref(false)
+const instrumentoPosicionado = ref(false)
 
-// Variáveis usadas durante a sessão 3D / WebXR.
+const podeIniciar = computed(() => (
+  suporteAR.value === 'disponivel'
+  && !modeloCarregando.value
+  && !erroModelo.value
+))
+
+const mensagemEstado = computed(() => {
+  if (erroSessao.value) return erroSessao.value
+  if (erroModelo.value) return erroModelo.value
+  if (!emRA.value) return 'Preparando sua experiência...'
+  if (instrumentoPosicionado.value) return 'Instrumento posicionado. Toque em outro ponto para reposicionar.'
+  if (superficieEncontrada.value) return 'Superfície encontrada. Toque nela para posicionar o instrumento.'
+  return 'Mova o celular devagar para encontrar uma superfície.'
+})
+
 let scene
 let camera
 let renderer
 let instrumento
 let reticle
 let hitTestSource = null
-let hitTestSourceRequested = false
-let arButtonElement = null
-let arButtonObserver = null
 let escala = 1
+let sessionAtual = null
 
 function criarCena() {
   // 1) Cria o “palco” 3D.
@@ -66,7 +82,14 @@ function carregarInstrumento() {
       const bounds = new THREE.Box3().setFromObject(gltf.scene)
       const size = bounds.getSize(new THREE.Vector3())
       const center = bounds.getCenter(new THREE.Vector3())
-      const escalaModelo = (props.produto.tamanhoAR ?? 1) / Math.max(size.x, size.y, size.z)
+      const maiorDimensao = Math.max(size.x, size.y, size.z)
+      if (!maiorDimensao) {
+        erroModelo.value = 'O modelo 3D está vazio ou inválido.'
+        modeloCarregando.value = false
+        return
+      }
+
+      const escalaModelo = (props.produto.tamanhoAR ?? 1) / maiorDimensao
       instrumento = new THREE.Group()
       gltf.scene.scale.setScalar(escalaModelo)
       gltf.scene.position.set(
@@ -79,11 +102,17 @@ function carregarInstrumento() {
       // Começa escondida; aparecerá quando uma superfície for encontrada.
       instrumento.visible = false
       scene.add(instrumento)
+      modeloCarregando.value = false
     },
-    undefined,
+    (evento) => {
+      if (evento.lengthComputable) {
+        progressoModelo.value = Math.round((evento.loaded / evento.total) * 100)
+      }
+    },
     (erro) => {
       console.error('Erro ao carregar GLB:', erro)
-      mensagem.value = 'Não foi possível carregar o modelo 3D.'
+      erroModelo.value = 'Não foi possível carregar o modelo 3D. Feche e tente novamente.'
+      modeloCarregando.value = false
     },
   )
 }
@@ -100,92 +129,28 @@ function criarReticle() {
   scene.add(reticle)
 }
 
-function criarBotaoAR() {
-  // ARButton cria o botão para entrar em immersive-ar.
-  arButtonElement = ARButton.createButton(renderer, {
-    requiredFeatures: ['hit-test'],
-  })
-
-  arButtonElement.id = 'botao-three-ar'
-  viewer.value.appendChild(arButtonElement)
-
-  const traducoes = new Map([
-    ['START AR', 'INICIAR RA'],
-    ['STOP AR', 'ENCERRAR RA'],
-    ['AR NOT SUPPORTED', 'RA NÃO SUPORTADA'],
-    ['AR NOT ALLOWED', 'RA NÃO PERMITIDA'],
-  ])
-  arButtonObserver = new MutationObserver(() => {
-    const texto = arButtonElement.textContent.trim()
-    const traducao = traducoes.get(texto)
-    if (traducao && texto !== traducao) arButtonElement.textContent = traducao
-  })
-  arButtonObserver.observe(arButtonElement, {
-    childList: true,
-    characterData: true,
-    subtree: true,
-  })
-}
-
-async function prepararHitTest(frame) {
-  // Solicita a fonte de hit-test apenas uma vez por sessão.
-  if (hitTestSourceRequested) return
-
-  const session = renderer.xr.getSession()
-  if (!session) return
-
-  hitTestSourceRequested = true
-
+async function prepararHitTest(session) {
   try {
-    // Espaço ligado à visão do usuário.
     const viewerSpace = await session.requestReferenceSpace('viewer')
-
-    // Fonte usada para lançar o “raio” que procura superfícies reais.
     hitTestSource = await session.requestHitTestSource({ space: viewerSpace })
-
-    session.addEventListener('end', () => {
-      hitTestSourceRequested = false
-      hitTestSource = null
-      if (reticle) reticle.visible = false
-      if (instrumento) instrumento.visible = false
-      mensagem.value = 'Sessão de RA encerrada.'
-    })
   } catch (erro) {
     console.error('Erro ao preparar hit-test:', erro)
-    mensagem.value = 'O aparelho não disponibilizou o hit-test.'
+    erroSessao.value = 'Não foi possível detectar superfícies neste aparelho.'
   }
 }
 
-async function renderAR(_time, frame) {
-  if (frame) {
-    await prepararHitTest(frame)
-
-    if (hitTestSource) {
-      // O Three.js fornece o espaço de referência ativo da sessão XR.
-      const referenceSpace = renderer.xr.getReferenceSpace()
+function renderAR(_time, frame) {
+  if (frame && hitTestSource) {
+    const referenceSpace = renderer.xr.getReferenceSpace()
+    if (referenceSpace) {
       const hits = frame.getHitTestResults(hitTestSource)
+      const pose = hits[0]?.getPose(referenceSpace)
 
-      if (hits.length > 0) {
-        const pose = hits[0].getPose(referenceSpace)
+      superficieEncontrada.value = Boolean(pose)
+      reticle.visible = Boolean(pose)
 
-        if (pose) {
-          // Move o círculo verde até a superfície encontrada.
-          reticle.visible = true
-          reticle.matrix.fromArray(pose.transform.matrix)
-
-          if (instrumento) {
-            instrumento.visible = true
-            instrumento.position.setFromMatrixPosition(reticle.matrix)
-            instrumento.quaternion.setFromRotationMatrix(reticle.matrix)
-
-            instrumento.position.y += 0.01
-          }
-
-          mensagem.value = 'Superfície encontrada! Mova o celular devagar.'
-        }
-      } else {
-        reticle.visible = false
-        mensagem.value = 'Procurando uma superfície…'
+      if (pose) {
+        reticle.matrix.fromArray(pose.transform.matrix)
       }
     }
   }
@@ -193,6 +158,15 @@ async function renderAR(_time, frame) {
   renderer.render(scene, camera)
 }
 
+function posicionarInstrumento() {
+  if (!reticle?.visible || !instrumento) return
+
+  instrumento.position.setFromMatrixPosition(reticle.matrix)
+  instrumento.quaternion.setFromRotationMatrix(reticle.matrix)
+  instrumento.position.y += 0.01
+  instrumento.visible = true
+  instrumentoPosicionado.value = true
+}
 
 function aumentar() {
   if (!instrumento) return
@@ -225,60 +199,182 @@ function redimensionar() {
   renderer.setSize(window.innerWidth, window.innerHeight)
 }
 
-function iniciarAR() {
-  criarCena()
-  carregarInstrumento()
-  criarReticle()
-  criarBotaoAR()
+async function verificarSuporte() {
+  if (!window.isSecureContext) {
+    suporteAR.value = 'inseguro'
+    return
+  }
 
-  // O Three.js chama renderAR continuamente durante a sessão.
-  renderer.setAnimationLoop(renderAR)
-  window.addEventListener('resize', redimensionar)
+  if (!navigator.xr) {
+    suporteAR.value = 'indisponivel'
+    return
+  }
+
+  try {
+    suporteAR.value = await navigator.xr.isSessionSupported('immersive-ar')
+      ? 'disponivel'
+      : 'indisponivel'
+  } catch (erro) {
+    console.error('Erro ao verificar suporte a WebXR:', erro)
+    suporteAR.value = 'erro'
+  }
 }
 
-function fechar() {
+async function iniciarRA() {
+  if (!podeIniciar.value || !navigator.xr) return
+
+  erroSessao.value = ''
+  let session
+
+  try {
+    session = await navigator.xr.requestSession('immersive-ar', {
+      requiredFeatures: ['hit-test', 'dom-overlay'],
+      domOverlay: { root: overlay.value },
+    })
+    sessionAtual = session
+    session.addEventListener('select', posicionarInstrumento)
+    session.addEventListener('end', encerrarSessao, { once: true })
+
+    renderer.xr.setReferenceSpaceType('local')
+    await renderer.xr.setSession(session)
+    emRA.value = true
+    void prepararHitTest(session)
+  } catch (erro) {
+    console.error('Não foi possível iniciar a sessão de RA:', erro)
+    erroSessao.value = 'Não foi possível iniciar a RA. Verifique as permissões da câmera e tente novamente.'
+    if (session) {
+      session.end().catch((erroAoEncerrar) => {
+        console.error('Erro ao encerrar a sessão de RA:', erroAoEncerrar)
+      })
+    }
+  }
+}
+
+function encerrarSessao() {
+  sessionAtual = null
+  hitTestSource = null
+  emRA.value = false
+  superficieEncontrada.value = false
+  instrumentoPosicionado.value = false
+  if (reticle) reticle.visible = false
+  if (instrumento) instrumento.visible = false
+}
+
+async function fechar() {
+  try {
+    if (sessionAtual) await sessionAtual.end()
+  } catch (erro) {
+    console.error('Erro ao encerrar a sessão de RA:', erro)
+  }
   emit('fechar')
 }
 
-onMounted(iniciarAR)
+onMounted(() => {
+  criarCena()
+  carregarInstrumento()
+  criarReticle()
+  renderer.setAnimationLoop(renderAR)
+  window.addEventListener('resize', redimensionar)
+  void verificarSuporte()
+})
 
 onBeforeUnmount(() => {
   window.removeEventListener('resize', redimensionar)
-
-  // Para o loop de renderização.
   renderer?.setAnimationLoop(null)
-
-  // Encerra a sessão XR se ela ainda estiver ativa.
-  const session = renderer?.xr?.getSession?.()
-  if (session) {
-    session.end().catch(() => {})
+  hitTestSource?.cancel()
+  if (sessionAtual) {
+    sessionAtual.end().catch((erro) => {
+      console.error('Erro ao encerrar a sessão de RA:', erro)
+    })
   }
-
-  // Remove o botão criado pelo ARButton.
-  arButtonObserver?.disconnect()
-  arButtonElement?.remove()
-
-  // Remove o canvas do Three.js.
   renderer?.domElement?.remove()
   renderer?.dispose()
 })
 </script>
 
 <template>
-  <section ref="viewer" class="ar-viewer">
-    <!-- O renderer coloca o canvas Three.js dentro desta div. -->
+  <section class="ar-viewer" :class="{ 'em-ra': emRA }">
     <div ref="container" class="canvas-ar"></div>
 
-    <div class="painel-ar">
-      <button class="fechar" @click="fechar">✕ Fechar</button>
-      <p>{{ mensagem }}</p>
-    </div>
+    <div ref="overlay" class="interface-ar">
+      <header class="cabecalho-ar">
+        <button class="botao-fechar" aria-label="Fechar experiência de RA" @click="fechar">
+          <span aria-hidden="true">×</span>
+          <span>Fechar</span>
+        </button>
+        <div class="assinatura">SONORA <span>/ RA</span></div>
+        <span v-if="emRA" class="selo-ao-vivo">AO VIVO</span>
+        <span v-else class="espacador-cabecalho"></span>
+      </header>
 
-    <div class="viewer-controles">
-      <button @click="diminuir">− Diminuir</button>
-      <button @click="aumentar">＋ Aumentar</button>
-      <button @click="girar">↻ Girar</button>
-      <button @click="resetar">⟳ Resetar</button>
+      <main v-if="!emRA" class="painel-inicial">
+        <p class="sobretitulo"><span></span> EXPERIÊNCIA IMERSIVA</p>
+        <p class="nome-produto">{{ produto.nome }}</p>
+        <h1>Seu som,<br /><em>no seu espaço.</em></h1>
+        <p class="descricao-inicial">
+          Veja como o instrumento fica no seu espaço.
+        </p>
+
+        <ol class="passos-ra">
+          <li><span>01</span><p>Aponte e mova o celular até encontrar uma superfície</p></li>
+          <li><span>02</span><p>Toque para posicionar e ajuste o instrumento</p></li>
+        </ol>
+
+        <div class="preparo-ra" role="status" aria-live="polite">
+          <span
+            class="ponto-preparo"
+            :class="{ pronto: suporteAR === 'disponivel' && !modeloCarregando && !erroModelo }"
+          ></span>
+          <div>
+            <p v-if="suporteAR === 'verificando'">Verificando compatibilidade...</p>
+            <p v-else-if="suporteAR === 'inseguro'">Abra o site em uma conexão segura (HTTPS) para usar a câmera.</p>
+            <p v-else-if="suporteAR === 'indisponivel'">Este navegador ou aparelho não oferece suporte a RA. Tente no Chrome para Android.</p>
+            <p v-else-if="suporteAR === 'erro'">Não foi possível verificar o suporte a RA neste aparelho.</p>
+            <p v-else-if="modeloCarregando">
+              Carregando instrumento<span v-if="progressoModelo"> · {{ progressoModelo }}%</span>
+            </p>
+            <p v-else-if="erroModelo">{{ erroModelo }}</p>
+            <p v-else>Pronto para começar</p>
+            <small v-if="suporteAR === 'disponivel' && !modeloCarregando && !erroModelo">
+              A câmera só abre depois que você tocar em iniciar.
+            </small>
+          </div>
+        </div>
+
+        <button
+          v-if="suporteAR === 'disponivel' && !erroModelo"
+          class="botao-iniciar"
+          :disabled="!podeIniciar"
+          @click="iniciarRA"
+        >
+          <span>{{ modeloCarregando ? 'PREPARANDO EXPERIÊNCIA' : 'INICIAR RA' }}</span>
+          <span class="seta-iniciar" aria-hidden="true">↗</span>
+        </button>
+
+        <p v-if="erroSessao" class="erro-ra" role="alert">{{ erroSessao }}</p>
+      </main>
+
+      <div v-else class="interface-sessao">
+        <div class="estado-sessao" role="status" aria-live="polite">
+          <span class="ponto-estado" :class="{ encontrado: superficieEncontrada }"></span>
+          <p>{{ mensagemEstado }}</p>
+        </div>
+
+        <div v-if="instrumentoPosicionado" class="controles-ra" aria-label="Controles do instrumento">
+          <button aria-label="Diminuir tamanho" title="Diminuir tamanho" @click="diminuir">
+            <span aria-hidden="true">−</span><small>MENOR</small>
+          </button>
+          <button aria-label="Aumentar tamanho" title="Aumentar tamanho" @click="aumentar">
+            <span aria-hidden="true">＋</span><small>MAIOR</small>
+          </button>
+          <button aria-label="Girar instrumento" title="Girar instrumento" @click="girar">
+            <span aria-hidden="true">↻</span><small>GIRAR</small>
+          </button>
+          <button aria-label="Redefinir instrumento" title="Redefinir instrumento" @click="resetar">
+            <span aria-hidden="true">⟳</span><small>REPOR</small>
+          </button>
+        </div>
+      </div>
     </div>
   </section>
 </template>
@@ -287,68 +383,465 @@ onBeforeUnmount(() => {
 .ar-viewer {
   position: fixed;
   inset: 0;
-  background: #000;
   z-index: 9999;
+  overflow: hidden;
+  background:
+    radial-gradient(ellipse at 82% 15%, rgba(225, 174, 85, 0.16), transparent 34%),
+    radial-gradient(ellipse at 8% 88%, rgba(91, 112, 99, 0.18), transparent 38%),
+    linear-gradient(145deg, #24232b 0%, #111116 52%, #08090c 100%);
+  color: #f7f3e9;
 }
 
 .canvas-ar {
-  width: 100vw;
-  height: 100vh;
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  width: 100%;
+  height: 100%;
 }
 
-.ar-viewer :deep(#botao-three-ar) {
-  bottom: 90px !important;
-  left: 50% !important;
-  z-index: 10003 !important;
-  width: auto !important;
-  min-width: 150px;
-  padding: 14px 18px !important;
-  transform: translateX(-50%);
-  border: 2px solid #211d36 !important;
-  border-radius: 0 !important;
-  background: #e1ae55 !important;
-  color: #211d36 !important;
-  font: inherit !important;
-  font-weight: 900 !important;
-  opacity: 1 !important;
+.em-ra {
+  background: transparent;
 }
 
-.painel-ar {
-  position: fixed;
-  left: 18px;
-  right: 18px;
-  top: 18px;
-  z-index: 10001;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 18px;
-  color: #fff;
-  font-size: 17px;
+.interface-ar {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  color: #f7f3e9;
+  font-family: Inter, "Segoe UI", sans-serif;
   pointer-events: none;
 }
 
-.painel-ar .fechar {
+.cabecalho-ar {
+  position: absolute;
+  top: max(18px, env(safe-area-inset-top));
+  left: 20px;
+  right: 20px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 42px;
+}
+
+.botao-fechar,
+.selo-ao-vivo {
   pointer-events: auto;
-  border: 0;
-  border-radius: 10px;
-  padding: 10px 14px;
-  background: rgba(0, 0, 0, 0.72);
-  color: #fff;
+  border: 1px solid rgba(255, 255, 255, 0.17);
+  border-radius: 999px;
+  background: rgba(14, 15, 19, 0.58);
+  color: #f7f3e9;
+  backdrop-filter: blur(14px);
+}
+
+.botao-fechar {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 42px;
+  padding: 0 14px 0 10px;
+  font-size: 13px;
+  font-weight: 700;
   cursor: pointer;
 }
 
-.painel-ar p {
+.botao-fechar span:first-child {
+  font-size: 23px;
+  line-height: 1;
+}
+
+.assinatura {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  color: #f7f3e9;
+  font-size: 12px;
+  font-weight: 900;
+  letter-spacing: 0.16em;
+}
+
+.assinatura span {
+  color: #e1ae55;
+}
+
+.selo-ao-vivo {
+  padding: 8px 12px;
+  color: #dce8dd;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.1em;
+}
+
+.selo-ao-vivo::before {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  margin-right: 7px;
+  border-radius: 50%;
+  background: #9bd39a;
+  content: "";
+}
+
+.espacador-cabecalho {
+  width: 78px;
+}
+
+.painel-inicial {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: min(500px, calc(100% - 36px));
+  max-height: calc(100% - 112px);
+  padding: clamp(24px, 5vw, 42px);
+  overflow-y: auto;
+  transform: translate(-50%, -50%);
+  border: 1px solid rgba(255, 255, 255, 0.13);
+  border-radius: 24px;
+  background: rgba(17, 18, 22, 0.84);
+  box-shadow: 0 28px 90px rgba(0, 0, 0, 0.38);
+  backdrop-filter: blur(24px);
+  pointer-events: auto;
+}
+
+.sobretitulo,
+.nome-produto {
   margin: 0;
-  padding: 10px 14px;
-  border-radius: 10px;
-  background: rgba(0, 0, 0, 0.58);
-  text-align: center;
+  color: #c9c4b8;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.15em;
+  text-transform: uppercase;
+}
+
+.sobretitulo {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: #e1ae55;
+}
+
+.sobretitulo span {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #e1ae55;
+  box-shadow: 0 0 14px rgba(225, 174, 85, 0.8);
+}
+
+.nome-produto {
+  margin-top: 30px;
+  color: #a7a49d;
+}
+
+.painel-inicial h1 {
+  margin: 9px 0 12px;
+  color: #fffdf8;
+  font-size: clamp(34px, 8vw, 50px);
+  font-weight: 800;
+  line-height: 0.98;
+  letter-spacing: -0.06em;
+}
+
+.painel-inicial h1 em {
+  color: #e1ae55;
+  font-family: Georgia, serif;
+  font-weight: 400;
+}
+
+.descricao-inicial {
+  margin: 0;
+  color: #c2c0ba;
+  font-size: 14px;
+  line-height: 1.55;
+}
+
+.passos-ra {
+  display: grid;
+  gap: 12px;
+  margin: 24px 0;
+  padding: 0;
+  list-style: none;
+}
+
+.passos-ra li {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  color: #e8e5de;
+  font-size: 12px;
+}
+
+.passos-ra li > span {
+  display: grid;
+  flex: 0 0 30px;
+  width: 30px;
+  height: 30px;
+  place-items: center;
+  border: 1px solid rgba(225, 174, 85, 0.45);
+  border-radius: 50%;
+  color: #e1ae55;
+  font-size: 9px;
+  font-weight: 900;
+}
+
+.passos-ra p {
+  margin: 0;
+}
+
+.preparo-ra {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  min-height: 48px;
+  margin-bottom: 14px;
+  padding: 12px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.045);
+  color: #d8d5ce;
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.preparo-ra p {
+  margin: 0;
+}
+
+.preparo-ra small {
+  display: block;
+  margin-top: 4px;
+  color: #999991;
+  font-size: 10px;
+}
+
+.ponto-preparo,
+.ponto-estado {
+  flex: 0 0 8px;
+  width: 8px;
+  height: 8px;
+  margin-top: 4px;
+  border-radius: 50%;
+  background: #e1ae55;
+}
+
+.ponto-preparo.pronto,
+.ponto-estado.encontrado {
+  background: #9bd39a;
+  box-shadow: 0 0 12px rgba(155, 211, 154, 0.6);
+}
+
+.botao-iniciar {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  display: flex;
+  width: 100%;
+  min-height: 56px;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 18px;
+  border: 0;
+  border-radius: 12px;
+  background: #e1ae55;
+  color: #211d36;
+  font-size: 12px;
+  font-weight: 900;
+  letter-spacing: 0.08em;
+  cursor: pointer;
+  transition: background 150ms ease, transform 150ms ease;
+  box-shadow: 0 0 24px rgba(17, 18, 22, 0.9);
+}
+
+.botao-iniciar:hover:not(:disabled) {
+  transform: translateY(-2px);
+  background: #f0c16d;
+}
+
+.botao-iniciar:disabled {
+  cursor: wait;
+  opacity: 0.58;
+}
+
+.seta-iniciar {
+  font-size: 20px;
+  font-weight: 400;
+}
+
+.erro-ra {
+  margin: 12px 0 0;
+  color: #ffb9a9;
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.interface-sessao {
+  position: absolute;
+  inset: 0;
+}
+
+.estado-sessao {
+  position: absolute;
+  top: calc(max(18px, env(safe-area-inset-top)) + 58px);
+  left: 50%;
+  display: flex;
+  width: min(480px, calc(100% - 36px));
+  align-items: flex-start;
+  gap: 10px;
+  padding: 14px 16px;
+  transform: translateX(-50%);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 14px;
+  background: rgba(14, 15, 19, 0.67);
+  color: #f7f3e9;
+  backdrop-filter: blur(14px);
+}
+
+.estado-sessao p {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.4;
+}
+
+.controles-ra {
+  position: absolute;
+  bottom: calc(108px + env(safe-area-inset-bottom));
+  left: 50%;
+  display: flex;
+  gap: 6px;
+  padding: 7px;
+  transform: translateX(-50%);
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  border-radius: 18px;
+  background: rgba(14, 15, 19, 0.76);
+  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.28);
+  backdrop-filter: blur(16px);
+  pointer-events: auto;
+}
+
+.controles-ra button {
+  display: grid;
+  width: 64px;
+  min-height: 56px;
+  place-items: center;
+  align-content: center;
+  gap: 2px;
+  border: 0;
+  border-radius: 12px;
+  background: transparent;
+  color: #f7f3e9;
+  cursor: pointer;
+}
+
+.controles-ra button:hover {
+  background: rgba(225, 174, 85, 0.18);
+}
+
+.controles-ra button > span {
+  color: #e1ae55;
+  font-size: 21px;
+  line-height: 1;
+}
+
+.controles-ra small {
+  color: #c9c4b8;
+  font-size: 8px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
 }
 
 @media (max-width: 560px) {
-  .ar-viewer :deep(#botao-three-ar) {
-    bottom: calc(160px + env(safe-area-inset-bottom)) !important;
+  .cabecalho-ar {
+    left: 14px;
+    right: 14px;
+  }
+
+  .painel-inicial {
+    top: calc(50% - 14px);
+    width: calc(100% - 28px);
+    max-height: calc(100% - 172px);
+    padding: 22px 20px;
+    border-radius: 20px;
+  }
+
+  .nome-produto {
+    margin-top: 24px;
+  }
+
+  .painel-inicial h1 {
+    font-size: clamp(32px, 9.5vw, 42px);
+  }
+
+  .passos-ra {
+    gap: 10px;
+    margin: 18px 0;
+  }
+
+  .passos-ra li {
+    font-size: 11px;
+  }
+
+  .estado-sessao {
+    top: calc(max(18px, env(safe-area-inset-top)) + 56px);
+    width: calc(100% - 28px);
+  }
+
+  .controles-ra {
+    bottom: calc(108px + env(safe-area-inset-bottom));
+    gap: 2px;
+  }
+
+  .controles-ra button {
+    width: min(17vw, 60px);
+    min-height: 54px;
+  }
+}
+
+@media (max-height: 620px) {
+  .painel-inicial {
+    padding: 14px 18px;
+  }
+
+  .nome-produto {
+    margin-top: 10px;
+  }
+
+  .painel-inicial h1 {
+    margin: 6px 0 8px;
+    font-size: 32px;
+  }
+
+  .descricao-inicial {
+    font-size: 12px;
+  }
+
+  .passos-ra {
+    gap: 5px;
+    margin: 10px 0;
+  }
+
+  .passos-ra li {
+    font-size: 10px;
+  }
+
+  .passos-ra li > span {
+    flex-basis: 25px;
+    width: 25px;
+    height: 25px;
+  }
+
+  .preparo-ra {
+    min-height: 0;
+    margin-bottom: 8px;
+    padding: 8px;
+    font-size: 10px;
+  }
+
+  .preparo-ra small {
+    display: none;
+  }
+
+  .botao-iniciar {
+    min-height: 48px;
   }
 }
 </style>
